@@ -179,11 +179,15 @@ export interface LineaPedido {
   fecha: string            // ISO
   canal: string            // Online Store, Falabella, Point of Sale, Draft Orders…
   sku: string
+  /** Nombre del producto en la línea del pedido */
+  producto: string
   /** Unidades vigentes (descuenta las quitadas o reembolsadas) */
   unidades: number
   /** Valor vigente después de descuentos, en COP */
   valor: number
   despachado: boolean
+  /** UNFULFILLED, PARTIALLY_FULFILLED, FULFILLED, IN_PROGRESS… */
+  estadoDespacho: string
 }
 
 const Q_PEDIDOS = `
@@ -200,6 +204,7 @@ query Pedidos($after: String, $q: String) {
       lineItems(first: 30) {
         nodes {
           sku
+          name
           currentQuantity
           discountedUnitPriceAfterAllDiscountsSet { shopMoney { amount } }
         }
@@ -217,7 +222,7 @@ interface NodoPedido {
   sourceName: string | null
   app: { name: string } | null
   displayFulfillmentStatus: string
-  lineItems: { nodes: { sku: string | null; currentQuantity: number; discountedUnitPriceAfterAllDiscountsSet: { shopMoney: { amount: string } } }[] }
+  lineItems: { nodes: { sku: string | null; name: string; currentQuantity: number; discountedUnitPriceAfterAllDiscountsSet: { shopMoney: { amount: string } } }[] }
 }
 
 async function leerPedidos(dias: number): Promise<LineaPedido[]> {
@@ -238,9 +243,11 @@ async function leerPedidos(dias: number): Promise<LineaPedido[]> {
           fecha: o.createdAt,
           canal,
           sku: (li.sku ?? '').trim(),
+          producto: li.name ?? '',
           unidades: li.currentQuantity,
           valor: li.currentQuantity * (parseFloat(li.discountedUnitPriceAfterAllDiscountsSet.shopMoney.amount) || 0),
           despachado: o.displayFulfillmentStatus === 'FULFILLED',
+          estadoDespacho: o.displayFulfillmentStatus,
         })
       }
     }

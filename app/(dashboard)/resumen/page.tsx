@@ -9,6 +9,11 @@ import BarRows from '@/components/BarRows'
 import AlertItem from '@/components/AlertItem'
 import DonutChart from '@/components/DonutChart'
 import TrendChart from '@/components/TrendChart'
+import { Suspense } from 'react'
+import { getServerSession } from 'next-auth'
+import { authOptions } from '@/lib/auth'
+import { getPermissions, canAccess } from '@/lib/permissions'
+import SeccionEcommerce from './SeccionEcommerce'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,6 +25,9 @@ export default async function ResumenPage({
   // Normalizar searchParams (siempre string)
   const sp = (k: string) => (Array.isArray(searchParams[k]) ? searchParams[k]![0] : searchParams[k] ?? undefined)
   const filtroParams = { filtro: sp('filtro'), m: sp('m'), y: sp('y'), desde: sp('desde'), hasta: sp('hasta') }
+  const session = await getServerSession(authOptions)
+  const role = (session?.user as { role?: string })?.role ?? ''
+  const verEcommerce = canAccess(role, 'ecommerce', await getPermissions())
   type Row = Record<string, string>
   let ventas: Row[] = []
   let carteraRes: Row[] = []
@@ -340,6 +348,17 @@ export default async function ResumenPage({
           <MetricCard label="Recaudo del Período" value={fmt(totalRecaudado)} sub={periodoLabel} variant="good" />
         </div>
       </div>
+
+      {/* Ecommerce (Shopify): carga aparte para no frenar el Resumen */}
+      {verEcommerce && (
+        <Suspense fallback={
+          <div className="rounded-card border bg-[var(--card)] border-[var(--border)] p-[16px_20px] mb-4 text-[12px] text-[var(--text-muted)]">
+            Cargando ventas del ecommerce…
+          </div>
+        }>
+          <SeccionEcommerce />
+        </Suspense>
+      )}
 
       {/* Gráfico de tendencias */}
       <Card title="Tendencia de Ventas" subtitle={`${añoAnterior} vs ${añoActual} · métricas: ${periodoLabel}`} className="mb-4">

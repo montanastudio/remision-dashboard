@@ -7,6 +7,7 @@ import MetricCard from '@/components/MetricCard'
 import { fmt, fmtN } from '@/lib/format'
 import { exportToExcel } from '@/lib/exportExcel'
 import { ESTADO_LABEL, type DatosEcommerce, type EstadoCruce } from '@/lib/ecommerce'
+import { infoCanal } from '@/lib/ecommerce-canal'
 
 const ESTADO_COLOR: Record<EstadoCruce, string> = {
   cuadra: '#22c55e',
@@ -15,7 +16,6 @@ const ESTADO_COLOR: Record<EstadoCruce, string> = {
   solo_shopify: '#a855f7',
   no_rastreado: '#94a3b8',
 }
-const CANAL_COLOR = ['#3b82f6', '#f59e0b', '#22c55e', '#a855f7', '#ef4444', '#06b6d4', '#ec4899', '#84cc16']
 
 const th = 'px-[10px] py-[8px] text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)] border-b border-[var(--border)] whitespace-nowrap'
 const td = 'px-[10px] py-[7px] border-b border-[var(--border)] whitespace-nowrap'
@@ -58,7 +58,7 @@ export default function InventarioEcommerce({ datos, errorPedidos }: { datos: Da
   const ventasTotal = canales.reduce((s, c) => s + c.valor, 0)
   const ventasUnd = canales.reduce((s, c) => s + c.unidades, 0)
   const pedidosTotal = canales.reduce((s, c) => s + c.pedidos, 0)
-  const colorCanal = (c: string) => CANAL_COLOR[Math.max(0, canales.findIndex(x => x.canal === c)) % CANAL_COLOR.length]
+  const colorCanal = (c: string) => infoCanal(c).color
 
   const visibles = useMemo(() => {
     const qq = q.trim().toLowerCase()
