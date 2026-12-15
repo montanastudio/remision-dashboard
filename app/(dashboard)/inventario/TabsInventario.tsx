@@ -7,6 +7,8 @@ const TABS = [
   { key: 'saldos',    label: 'Saldos Físicos',  href: '/inventario?tab=saldos' },
   { key: 'sin-rotar', label: 'Sin Rotar',       href: '/inventario?tab=sin-rotar' },
   { key: 'kardex',    label: 'Kardex',          href: '/inventario?tab=kardex' },
+  { key: 'consignacion', label: 'Consignación', href: '/inventario?tab=consignacion' },
+  { key: 'ecommerce', label: 'Ecommerce vs ERP', href: '/inventario?tab=ecommerce' },
 ]
 
 export default function TabsInventario({ activeTab }: { activeTab: string }) {

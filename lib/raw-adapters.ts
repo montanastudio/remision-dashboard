@@ -379,6 +379,10 @@ const HEADERS_KARDEX = [
   'Bodega', 'Ubicación', 'Código', 'Referencia', 'Grupo', 'Línea', 'Producto',
   'Tipo', 'Transacción', 'Documento', 'Fecha', 'Entradas', 'Salidas',
   'Vr. Unitario ($)', 'Saldo', 'Vr. Existencia ($)',
+  // Subdivisión del documento. En la bodega de consignación (C2) identifica
+  // al cliente: S6 = CM Logistics, SB = Bestseller… (ver lib/consignacion.ts).
+  // Va al final para no mover las columnas que ya existían.
+  'DP',
 ]
 
 export function adaptKardex(rows: string[][]): string[][] {
@@ -401,6 +405,7 @@ export function adaptKardex(rows: string[][]): string[][] {
     'Vr. Unitario ($)':   n(r['UNITARIO']),
     'Saldo':              n(r['SALDO']),
     'Vr. Existencia ($)': n(r['VREXISTE']),
+    'DP':                 t(r['DP']),
   }))
   return aMatriz(HEADERS_KARDEX, filas)
 }
@@ -416,7 +421,7 @@ const BODEGAS: [origen: string, destino: string][] = [
   ['FISICO15', 'Stock BODEGA CEDI'],
   ['FISICO19', 'Stock BODEGA PALMASECA'],
   ['FISICOB7', 'Stock ECOMERCE'],
-  ['FISICOC2', 'Stock RESERVAS'],
+  ['FISICOC2', 'Stock CONSIGNACION'],
   ['FISICOZ4', 'Stock FISICOZ4'],
   ['FISICOZ5', 'Stock FISICOZ5'],
   ['FISICOZ6', 'Stock FISICOZ6'],

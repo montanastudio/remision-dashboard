@@ -46,7 +46,7 @@ const BODEGA_LABEL_OVERRIDES: Record<string, string> = {
   CEDI: 'CEDI',
   PALMASECA: 'Palmaseca',
   ECOMERCE: 'Ecomerce',
-  RESERVAS: 'Reservas',
+  CONSIGNACION: 'Consignación',
 }
 function bodegaLabel(col: string): string {
   const key = col.replace(/^Stock\s+/i, '').replace(/^BODEGA\s+/i, '').trim().toUpperCase()

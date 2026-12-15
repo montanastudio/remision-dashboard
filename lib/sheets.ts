@@ -21,6 +21,7 @@ const SPREADSHEET_ID = process.env.GOOGLE_SHEETS_ID!
 const HOJAS_CONFIG: readonly string[] = [
   'LS_Usuarios', 'LS_Permisos', 'LS METAS Y PROYECCION',
   'LS_METAS_VENDEDORES', 'LS_METAS_VENDEDOR', 'LS_MINIMOS', 'LS_ZONAS',
+  'LS_CONSIG_CONCILIACIONES', 'LS_CONSIG_CONCILIACION_DET',
 ]
 
 function spreadsheetDe(sheetName: SheetName): string {
@@ -109,6 +110,9 @@ export type SheetName =
   | 'LS_METAS_VENDEDOR'
   | 'LS_MINIMOS'
   | 'LS_ZONAS'
+  // Conciliaciones de inventario en consignación (encabezado y detalle por referencia)
+  | 'LS_CONSIG_CONCILIACIONES'
+  | 'LS_CONSIG_CONCILIACION_DET'
 
 /**
  * ¿Los RAW_* se leen de la carpeta de Drive? Si la variable no está, todo sigue
@@ -199,6 +203,19 @@ export async function appendSheetRow(sheetName: SheetName, values: string[]): Pr
   })
 }
 
+/** Agrega varias filas de una vez (RAW: las fechas ISO quedan como texto). */
+export async function appendSheetRows(sheetName: SheetName, values: string[][]): Promise<void> {
+  if (values.length === 0) return
+  const auth = getAuth(true)
+  const sheets = google.sheets({ version: 'v4', auth })
+  await sheets.spreadsheets.values.append({
+    spreadsheetId: spreadsheetDe(sheetName),
+    range: `${sheetName}!A1`,
+    valueInputOption: 'RAW',
+    requestBody: { values },
+  })
+}
+
 export async function updateSheetRow(
   sheetName: SheetName,
   rowIndex: number,
@@ -231,14 +248,14 @@ export async function createTabIfMissing(sheetName: SheetName): Promise<boolean>
   return true
 }
 
-export async function setSheetData(sheetName: SheetName, values: string[][]): Promise<void> {
+export async function setSheetData(sheetName: SheetName, values: string[][], raw = false): Promise<void> {
   const auth = getAuth(true)
   const sheets = google.sheets({ version: 'v4', auth })
   await createTabIfMissing(sheetName)
   await sheets.spreadsheets.values.update({
     spreadsheetId: spreadsheetDe(sheetName),
     range: `${sheetName}!A1`,
-    valueInputOption: 'USER_ENTERED',
+    valueInputOption: raw ? 'RAW' : 'USER_ENTERED',
     requestBody: { values },
   })
 }

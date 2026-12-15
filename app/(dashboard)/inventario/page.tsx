@@ -13,7 +13,12 @@ import InventarioSaldos from './InventarioSaldos'
 import InventarioBodegas from './InventarioBodegas'
 import TabsInventario from './TabsInventario'
 import InventarioKardex from './InventarioKardex'
+import InventarioConsignacion from './InventarioConsignacion'
 import { agregarKardex, resolverVentana } from '@/lib/kardex'
+import { armarConsignacion, parseConciliaciones } from '@/lib/consignacion'
+import InventarioEcommerce from './InventarioEcommerce'
+import { shopifyConfigurado, getVariantesShopify, getPedidosShopify } from '@/lib/shopify'
+import { cruzarEcommerce } from '@/lib/ecommerce'
 
 export const dynamic = 'force-dynamic'
 
@@ -51,6 +56,82 @@ export default async function InventarioPage({
         <Card title="Análisis de Kardex" subtitle={`ventas y rotación · ${ventana.label}`}>
           <InventarioKardex productos={productos} periodoLabel={ventana.label} diasVentana={ventana.dias} />
         </Card>
+      </div>
+    )
+  }
+
+  // ── Tab Consignación: movimientos de la bodega C2 separados por cliente ──
+  if (tab === 'consignacion') {
+    let kardexRows: Record<string, string>[] = []
+    let ventasRows: Record<string, string>[] = []
+    try { kardexRows = rowsToObjects(await getSheetData('RAW_Kardex')) } catch (e) { console.error('[Inventario] RAW_Kardex:', e) }
+    try { ventasRows = rowsToObjects(await getSheetData('RAW_Ventas')) } catch (e) { console.error('[Inventario] RAW_Ventas:', e) }
+    const datos = armarConsignacion(kardexRows, ventasRows)
+    let concCab: Record<string, string>[] = []
+    let concDet: Record<string, string>[] = []
+    try { concCab = rowsToObjects(await getSheetData('LS_CONSIG_CONCILIACIONES')) } catch { /* aún no existe */ }
+    try { concDet = rowsToObjects(await getSheetData('LS_CONSIG_CONCILIACION_DET')) } catch { /* aún no existe */ }
+    const conciliaciones = parseConciliaciones(concCab, concDet)
+    const puedeEditar = role === 'Administrador' || role === 'Gerencia'
+
+    return (
+      <div className="fade-in-up">
+        <div className="text-[11px] font-semibold uppercase tracking-[1px] text-[var(--text-muted)] mb-3">
+          Inventario
+        </div>
+        <TabsInventario activeTab={tab} />
+        <InventarioConsignacion datos={datos} conciliaciones={conciliaciones} puedeEditar={puedeEditar} />
+      </div>
+    )
+  }
+
+  // ── Tab Ecommerce: Shopify (con tallas) vs bodega Ecomerce del ERP ──
+  if (tab === 'ecommerce') {
+    const dias = Math.min(60, Math.max(1, parseInt(sp('dias') ?? '30', 10) || 30))
+    const forzar = !!sp('sfresh')
+    let contenido: React.ReactNode
+    if (!shopifyConfigurado()) {
+      contenido = (
+        <Card title="Shopify no está conectado" subtitle="falta configurar las credenciales">
+          <div className="text-[12px] text-[var(--text-sub)] leading-relaxed">
+            Agrega en las variables de entorno <code>SHOPIFY_STORE_DOMAIN</code> y, según el tipo de app,
+            {' '}<code>SHOPIFY_ADMIN_TOKEN</code> o <code>SHOPIFY_CLIENT_ID</code> + <code>SHOPIFY_CLIENT_SECRET</code>.
+            La app necesita los permisos <i>read_products, read_inventory, read_locations y read_orders</i>.
+          </div>
+        </Card>
+      )
+    } else {
+      try {
+        let inventarioErp: Record<string, string>[] = []
+        try { inventarioErp = rowsToObjects(await getSheetData('RAW_Inventario')) } catch (e) { console.error('[Inventario] RAW_Inventario:', e) }
+        // Si los pedidos fallan (p. ej. falta la aprobación de datos protegidos
+        // de clientes), el cruce de inventario se muestra igual.
+        const [variantes, pedidos] = await Promise.all([
+          getVariantesShopify(forzar),
+          getPedidosShopify(dias, forzar).catch((e: unknown) => {
+            console.error('[Inventario] Shopify pedidos:', e)
+            return { data: [], ts: Date.now(), error: e instanceof Error ? e.message : String(e) }
+          }),
+        ])
+        const datos = cruzarEcommerce(inventarioErp, variantes.data, pedidos.data, dias, Math.min(variantes.ts, pedidos.ts))
+        const errorPedidos = 'error' in pedidos ? pedidos.error : undefined
+        contenido = <InventarioEcommerce datos={datos} errorPedidos={errorPedidos} />
+      } catch (e) {
+        console.error('[Inventario] Shopify:', e)
+        contenido = (
+          <Card title="No se pudo leer Shopify" subtitle="revisa la conexión">
+            <div className="text-[12px] text-[#ef4444]">{e instanceof Error ? e.message : String(e)}</div>
+          </Card>
+        )
+      }
+    }
+    return (
+      <div className="fade-in-up">
+        <div className="text-[11px] font-semibold uppercase tracking-[1px] text-[var(--text-muted)] mb-3">
+          Inventario
+        </div>
+        <TabsInventario activeTab={tab} />
+        {contenido}
       </div>
     )
   }

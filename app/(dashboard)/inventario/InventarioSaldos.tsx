@@ -45,14 +45,14 @@ const BODEGA_LABEL_OVERRIDES: Record<string, string> = {
   CEDI: 'CEDI',
   PALMASECA: 'Palmaseca',
   ECOMERCE: 'Ecomerce',
-  RESERVAS: 'Reservas',
+  CONSIGNACION: 'Consignación',
 }
 function bodegaLabel(col: string): string {
   const key = col.replace(/^Stock\s+/i, '').replace(/^BODEGA\s+/i, '').trim().toUpperCase()
   if (BODEGA_LABEL_OVERRIDES[key]) return BODEGA_LABEL_OVERRIDES[key]
   return key.charAt(0) + key.slice(1).toLowerCase()
 }
-// Una columna "Stock *" por bodega (CEDI, Palmaseca, Ecomerce, Reservas,
+// Una columna "Stock *" por bodega (CEDI, Palmaseca, Ecomerce, Consignación,
 // FisicoZ4-9...) en vez de las 2 fijas (CEDI/Zona Franca) que había antes.
 function extractBodegas(r: Row): Record<string, number> {
   const out: Record<string, number> = {}
