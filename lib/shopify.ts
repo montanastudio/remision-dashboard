@@ -20,14 +20,26 @@ const API_VERSION = process.env.SHOPIFY_API_VERSION || '2026-10'
 export class ShopifyError extends Error {}
 
 export function shopifyConfigurado(): boolean {
-  return !!process.env.SHOPIFY_STORE_DOMAIN && (
-    !!process.env.SHOPIFY_ADMIN_TOKEN ||
-    (!!process.env.SHOPIFY_CLIENT_ID && !!process.env.SHOPIFY_CLIENT_SECRET)
+  return !!envLimpia('SHOPIFY_STORE_DOMAIN') && (
+    !!envLimpia('SHOPIFY_ADMIN_TOKEN') ||
+    (!!envLimpia('SHOPIFY_CLIENT_ID') && !!envLimpia('SHOPIFY_CLIENT_SECRET'))
   )
 }
 
+/**
+ * Lee una variable de entorno tolerando errores típicos al pegarla en el
+ * panel de Vercel: espacios o saltos de línea, comillas alrededor y el
+ * nombre incluido en el valor ("SHOPIFY_CLIENT_ID=abc").
+ */
+function envLimpia(nombre: string): string {
+  let v = (process.env[nombre] ?? '').trim()
+  if (v.toUpperCase().startsWith(nombre + '=')) v = v.slice(nombre.length + 1).trim()
+  v = v.replace(/^["']+|["']+$/g, '').trim()
+  return v.replace(/\s+/g, '')
+}
+
 function dominio(): string {
-  const d = (process.env.SHOPIFY_STORE_DOMAIN ?? '').trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '')
+  const d = envLimpia('SHOPIFY_STORE_DOMAIN').replace(/^https?:\/\//, '').replace(/\/.*$/, '')
   if (!d) throw new ShopifyError('Falta SHOPIFY_STORE_DOMAIN')
   return d
 }
@@ -37,12 +49,12 @@ function dominio(): string {
 let _token: { valor: string; vence: number } | null = null
 
 async function token(): Promise<string> {
-  const fijo = process.env.SHOPIFY_ADMIN_TOKEN?.trim()
+  const fijo = envLimpia('SHOPIFY_ADMIN_TOKEN')
   if (fijo) return fijo
   if (_token && Date.now() < _token.vence) return _token.valor
 
-  const id = process.env.SHOPIFY_CLIENT_ID?.trim()
-  const secret = process.env.SHOPIFY_CLIENT_SECRET?.trim()
+  const id = envLimpia('SHOPIFY_CLIENT_ID')
+  const secret = envLimpia('SHOPIFY_CLIENT_SECRET')
   if (!id || !secret) throw new ShopifyError('Faltan las credenciales de Shopify')
 
   const res = await fetch(`https://${dominio()}/admin/oauth/access_token`, {
@@ -51,7 +63,21 @@ async function token(): Promise<string> {
     body: new URLSearchParams({ grant_type: 'client_credentials', client_id: id, client_secret: secret }),
     cache: 'no-store',
   })
-  if (!res.ok) throw new ShopifyError(`Shopify rechazó las credenciales (${res.status}): ${(await res.text()).slice(0, 200)}`)
+  if (!res.ok) {
+    // Shopify responde con una página HTML: se extrae solo el título.
+    const cuerpo = await res.text()
+    const titulo = cuerpo.match(/<title>([^<]*)<\/title>/i)?.[1]?.trim() ?? cuerpo.slice(0, 120)
+    // Diagnóstico sin exponer valores: solo longitudes y formato esperado
+    // (el ID de cliente tiene 32 caracteres hexadecimales; el secreto empieza por "shpss_").
+    const pistas: string[] = []
+    if (!/^[a-f0-9]{32}$/i.test(id)) pistas.push(`SHOPIFY_CLIENT_ID tiene ${id.length} caracteres y no parece un ID de cliente (32 caracteres hexadecimales)`)
+    if (!secret.startsWith('shpss_')) pistas.push(`SHOPIFY_CLIENT_SECRET tiene ${secret.length} caracteres y no empieza por "shpss_"`)
+    if (!/^[a-z0-9-]+\.myshopify\.com$/i.test(dominio())) pistas.push('SHOPIFY_STORE_DOMAIN debería ser del tipo xxxx.myshopify.com')
+    throw new ShopifyError(
+      `Shopify rechazó las credenciales (${res.status}: ${titulo}). ` +
+      (pistas.length ? `Revisa en Vercel: ${pistas.join('; ')}.` : 'El ID o el secreto no corresponden a la app; cópialos de nuevo desde el Dev Dashboard.'),
+    )
+  }
   const j = await res.json() as { access_token: string; expires_in?: number }
   // Se renueva 10 minutos antes de que venza
   _token = { valor: j.access_token, vence: Date.now() + Math.max(60, (j.expires_in ?? 86399) - 600) * 1000 }
