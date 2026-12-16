@@ -10,7 +10,7 @@ import MetricCard from '@/components/MetricCard'
 import { fmt, fmtN } from '@/lib/format'
 import { exportToExcel } from '@/lib/exportExcel'
 import {
-  ESTADO_DESPACHO_LABEL, variacion,
+  ESTADO_DESPACHO_LABEL, variacion, diaBogota,
   type MovimientoEcommerce, type CanalMov,
 } from '@/lib/ecommerce-canal'
 
@@ -72,10 +72,11 @@ export default function EcommerceCanal({ datos, errorInventario }: { datos: Movi
   const pathname = usePathname()
   const [cargando, startTransition] = useTransition()
   const [abierto, setAbierto] = useState<string | null>(null)
+  const [medioAbierto, setMedioAbierto] = useState<string | null>(null)
   const [verTodos, setVerTodos] = useState(false)
   const [q, setQ] = useState('')
 
-  const { actual, anterior, canales, serie, productos, pendientes, pendientesTotal, inventario, dias } = datos
+  const { actual, anterior, canales, medios, serie, productos, pendientes, pendientesTotal, inventario, dias } = datos
   const colorDe = (canal: string) => canales.find(c => c.canal === canal)?.color ?? '#94a3b8'
   const labelDe = (canal: string) => canales.find(c => c.canal === canal)?.label ?? canal
 
@@ -268,6 +269,124 @@ export default function EcommerceCanal({ datos, errorInventario }: { datos: Movi
           )}
         </Card>
       </div>
+
+      {/* Medios de pago */}
+      <Card title="Medios de pago" subtitle="pasarela con la que se cobró cada pedido · clic en un medio para ver sus pedidos" className="mb-4">
+        {medios.length === 0 ? (
+          <div className="text-[12px] text-[var(--text-muted)]">Sin ventas en el período.</div>
+        ) : (
+          <>
+            <div className="flex h-[12px] rounded-[4px] overflow-hidden gap-[2px] mb-2" role="img"
+              aria-label={medios.filter(m => m.ventas > 0).map(m => `${m.label} ${(m.pct * 100).toFixed(0)}%`).join(', ')}>
+              {medios.filter(m => m.ventas > 0).map(m => (
+                <div key={m.medio} title={`${m.label}: ${fmt(m.ventas)} (${(m.pct * 100).toFixed(0)}%)`}
+                  style={{ width: `${m.pct * 100}%`, background: m.color }} />
+              ))}
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-[12px]">
+                <thead>
+                  <tr>
+                    <th className={`${th} text-left`}>Medio de pago</th>
+                    <th className={`${th} text-left`}>Canales</th>
+                    <th className={`${th} text-right`}>Pedidos</th>
+                    <th className={`${th} text-right`}>Ticket</th>
+                    <th className={`${th} text-right`}>Ventas</th>
+                    <th className={`${th} text-right`} title="Pedidos del período en los que esta pasarela falló o dio error antes de pagarse por otro medio">Intentos fallidos</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {medios.map(m => {
+                    const open = medioAbierto === m.medio
+                    return (
+                    <Fragment key={m.medio}>
+                    <tr onClick={() => setMedioAbierto(open ? null : m.medio)} className="cursor-pointer hover:bg-[var(--nav-hover)]">
+                      <td className={td}>
+                        <span className="inline-flex items-center gap-2">
+                          <span className="text-[var(--text-muted)] w-2">{open ? '▾' : '▸'}</span>
+                          <span className="w-2.5 h-2.5 rounded-[3px] flex-shrink-0" style={{ background: m.color }} />
+                          <span className="font-semibold text-[var(--text)]">{m.label}</span>
+                        </span>
+                      </td>
+                      <td className={`${td} text-[var(--text-sub)]`}>{m.canales.map(labelDe).join(', ') || '—'}</td>
+                      <td className={`${td} text-right num`}>{fmtN(m.pedidos)}</td>
+                      <td className={`${td} text-right num`}>{m.pedidos > 0 ? fmt(m.ticket) : '—'}</td>
+                      <td className={`${td} text-right num font-semibold text-[var(--text)]`}>
+                        {fmt(m.ventas)}
+                        <div className="text-[10px] font-normal text-[var(--text-muted)]">{(m.pct * 100).toFixed(0)}%</div>
+                      </td>
+                      <td className={`${td} text-right num`} style={{ color: m.intentosFallidos > 0 ? '#d97706' : 'var(--text-muted)' }}>
+                        {m.intentosFallidos > 0 ? `${fmtN(m.intentosFallidos)} pedidos` : '—'}
+                      </td>
+                    </tr>
+                    {open && (
+                      <tr>
+                        <td colSpan={6} className="px-[10px] py-2.5 border-b border-[var(--border)] bg-[var(--bg)]">
+                          {m.detalle.length > 0 && (
+                            <div className="overflow-auto max-h-[320px] rounded-[8px] border border-[var(--border)] bg-[var(--card)]">
+                              <table className="w-full text-[11.5px]">
+                                <thead className="sticky top-0 bg-[var(--card)]">
+                                  <tr>
+                                    <th className={`${th} text-left`}>Pedido</th>
+                                    <th className={`${th} text-left`}>Fecha</th>
+                                    <th className={`${th} text-left`}>Canal</th>
+                                    <th className={`${th} text-left`}>Productos</th>
+                                    <th className={`${th} text-right`}>Und</th>
+                                    <th className={`${th} text-right`}>Valor</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {m.detalle.map(p => (
+                                    <tr key={p.pedido}>
+                                      <td className={`${td} font-semibold text-[var(--text)]`}>{p.pedido}</td>
+                                      <td className={`${td} capitalize`}>{fechaLarga(diaBogota(p.fecha))}</td>
+                                      <td className={td}>
+                                        <span className="inline-flex items-center gap-1.5">
+                                          <span className="w-2 h-2 rounded-[2px]" style={{ background: colorDe(p.canal) }} />{labelDe(p.canal)}
+                                        </span>
+                                      </td>
+                                      <td className={`${td} max-w-[340px] truncate`} title={p.productos.join('\n')}>{p.productos.join(' · ')}</td>
+                                      <td className={`${td} text-right num`}>{fmtN(p.unidades)}</td>
+                                      <td className={`${td} text-right num font-semibold text-[var(--text)]`}>{fmt(p.valor)}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                                <tfoot>
+                                  <tr>
+                                    <td colSpan={4} className="px-[10px] py-[7px] font-semibold text-[var(--text)]">Total {m.label}</td>
+                                    <td className="px-[10px] py-[7px] text-right num font-semibold">{fmtN(m.detalle.reduce((t, p) => t + p.unidades, 0))}</td>
+                                    <td className="px-[10px] py-[7px] text-right num font-bold text-[var(--text)]">{fmt(m.ventas)}</td>
+                                  </tr>
+                                </tfoot>
+                              </table>
+                            </div>
+                          )}
+                          {m.detalleFallidos.length > 0 && (
+                            <div className={m.detalle.length > 0 ? 'mt-3' : ''}>
+                              <div className="text-[11px] font-semibold text-[#d97706] mb-1">
+                                ⚠ Intentos fallidos con {m.label}: el cliente terminó pagando con otro medio
+                              </div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {m.detalleFallidos.map(f => (
+                                  <span key={f.pedido} className="px-2 py-1 rounded-[6px] border border-[var(--border)] bg-[var(--card)] text-[11px] text-[var(--text-sub)]">
+                                    <b className="text-[var(--text)]">{f.pedido}</b> · {fechaCorta(diaBogota(f.fecha))} · {fmt(f.valor)} → pagó con <b className="text-[var(--text)]">{f.pagadoCon}</b>
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    )}
+                    </Fragment>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </Card>
 
       {/* Productos */}
       <Card title="Productos vendidos" subtitle={`${fmtN(productos.length)} referencias en ${dias} días · clic para ver tallas`} className="mb-4"

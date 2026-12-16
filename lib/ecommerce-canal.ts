@@ -32,6 +32,32 @@ export function infoCanal(canal: string): { label: string; color: string } {
   return c ? { label: c.label, color: c.color } : { label: canal, color: COLOR_OTROS }
 }
 
+/** Medios de pago (pasarela de Shopify). Colores fijos en el orden categórico. */
+const MEDIOS_CONOCIDOS: { clave: string; label: string; color: string }[] = [
+  { clave: 'Checkout Mercado Pago', label: 'Mercado Pago · Checkout Pro', color: '#257de0' },
+  { clave: 'Mercado Pago Tarjetas', label: 'Mercado Pago · Tarjeta',      color: '#f47230' },
+  { clave: 'Addi Payment',          label: 'Addi',                         color: '#00b894' },
+  { clave: 'manual',                label: 'Manual / transferencia',      color: '#f2a600' },
+  { clave: 'Marketplace',           label: 'Cobrado por el marketplace',  color: '#ee7fac' },
+  { clave: 'Sin pago registrado',   label: 'Sin pago registrado',         color: COLOR_OTROS },
+]
+
+/**
+ * Clave del medio de pago de una línea. Sin pasarela: si viene de un
+ * marketplace (Falabella) el cobro lo hace el marketplace.
+ */
+export function claveMedio(medioPago: string, canal: string): string {
+  if (medioPago) return medioPago
+  return /falabella|mercado ?libre|amazon|marketplace/i.test(canal) ? 'Marketplace' : 'Sin pago registrado'
+}
+
+export function infoMedio(clave: string): { label: string; color: string } {
+  const m = MEDIOS_CONOCIDOS.find(x => x.clave.toLowerCase() === clave.toLowerCase())
+  if (m) return { label: m.label, color: m.color }
+  if (clave.includes(' + ')) return { label: 'Pago mixto (' + clave.split(' + ').map(c => infoMedio(c).label).join(' + ') + ')', color: '#6a4ce2' }
+  return { label: clave, color: COLOR_OTROS }
+}
+
 export const ESTADO_DESPACHO_LABEL: Record<string, string> = {
   UNFULFILLED: 'Sin despachar',
   PARTIALLY_FULFILLED: 'Despacho parcial',
@@ -67,6 +93,33 @@ export interface PuntoDia {
   pedidos: number
   /** ventas por canal (clave = canal) */
   [canal: string]: number | string
+}
+
+export interface MedioMov {
+  medio: string
+  label: string
+  color: string
+  pedidos: number
+  ventas: number
+  ticket: number
+  pct: number
+  /** Canales donde se usó */
+  canales: string[]
+  /** Pedidos del período con al menos un intento fallido en esta pasarela */
+  intentosFallidos: number
+  /** Pedidos pagados con este medio, del más reciente al más antiguo */
+  detalle: PedidoMedio[]
+  /** Pedidos donde esta pasarela falló, con el medio con que se pagaron */
+  detalleFallidos: { pedido: string; fecha: string; canal: string; valor: number; pagadoCon: string }[]
+}
+
+export interface PedidoMedio {
+  pedido: string
+  fecha: string
+  canal: string
+  unidades: number
+  valor: number
+  productos: string[]
 }
 
 export interface ProductoMov {
@@ -108,6 +161,7 @@ export interface MovimientoEcommerce {
   /** Período anterior de igual duración; null si se sale de los 60 días */
   anterior: Totales | null
   canales: CanalMov[]
+  medios: MedioMov[]
   serie: PuntoDia[]
   productos: ProductoMov[]
   pendientes: PedidoPendiente[]
@@ -163,6 +217,41 @@ export function armarMovimiento(
       ventasPrev: hayPrev ? (prevCanal.get(canal) ?? 0) : null,
     }
   }).sort((a, b) => b.ventas - a.ventas)
+
+  // ── Medios de pago ──────────────────────────────────────────────────
+  type AccM = { pedidos: Map<string, PedidoMedio> }
+  const porMedio = new Map<string, AccM>()
+  const fallidos = new Map<string, Map<string, MedioMov['detalleFallidos'][number]>>()
+  actuales.forEach(l => {
+    const k = claveMedio(l.medioPago, l.canal)
+    const a = porMedio.get(k) ?? { pedidos: new Map() }
+    const ped = a.pedidos.get(l.pedido) ?? { pedido: l.pedido, fecha: l.fecha, canal: l.canal, unidades: 0, valor: 0, productos: [] }
+    ped.unidades += l.unidades; ped.valor += l.valor
+    ped.productos.push(l.unidades > 1 ? `${l.producto} ×${l.unidades}` : l.producto)
+    a.pedidos.set(l.pedido, ped)
+    porMedio.set(k, a)
+    l.pagosFallidos.forEach(g => {
+      const m = fallidos.get(g) ?? new Map()
+      const f = m.get(l.pedido) ?? { pedido: l.pedido, fecha: l.fecha, canal: l.canal, valor: 0, pagadoCon: infoMedio(k).label }
+      f.valor += l.valor
+      m.set(l.pedido, f); fallidos.set(g, m)
+    })
+  })
+  const porFechaDesc = (x: { fecha: string }, y: { fecha: string }) => y.fecha.localeCompare(x.fecha)
+  const medios: MedioMov[] = Array.from(new Set([...Array.from(porMedio.keys()), ...Array.from(fallidos.keys())])).map(medio => {
+    const detalle = Array.from(porMedio.get(medio)?.pedidos.values() ?? []).sort(porFechaDesc)
+    const detalleFallidos = Array.from(fallidos.get(medio)?.values() ?? []).sort(porFechaDesc)
+    const pedidos = detalle.length
+    const ventas = detalle.reduce((t, x) => t + x.valor, 0)
+    return {
+      medio, ...infoMedio(medio), pedidos, ventas,
+      ticket: pedidos > 0 ? ventas / pedidos : 0,
+      pct: actual.ventas > 0 ? ventas / actual.ventas : 0,
+      canales: Array.from(new Set(detalle.map(x => x.canal))),
+      intentosFallidos: detalleFallidos.length,
+      detalle, detalleFallidos,
+    }
+  }).sort((x, y) => y.ventas - x.ventas || y.intentosFallidos - x.intentosFallidos)
 
   // ── Serie diaria (todos los días, también los de cero ventas) ────────
   const serieMap = new Map<string, PuntoDia>()
@@ -251,7 +340,7 @@ export function armarMovimiento(
 
   return {
     dias: d, desde, hasta, ts,
-    actual, anterior, canales, serie, productos, pendientes,
+    actual, anterior, canales, medios, serie, productos, pendientes,
     pendientesTotal: {
       pedidos: pendientes.length,
       unidades: pendientes.reduce((s, p) => s + p.unidades, 0),

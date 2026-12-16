@@ -214,6 +214,13 @@ export interface LineaPedido {
   despachado: boolean
   /** UNFULFILLED, PARTIALLY_FULFILLED, FULFILLED, IN_PROGRESS… */
   estadoDespacho: string
+  /**
+   * Pasarela con la que se pagó el pedido (transacciones SALE/CAPTURE exitosas).
+   * '' si no hay pago registrado (p. ej. marketplace); varias separadas por ' + '.
+   */
+  medioPago: string
+  /** Pasarelas que tuvieron intentos fallidos o con error en el pedido */
+  pagosFallidos: string[]
 }
 
 const Q_PEDIDOS = `
@@ -227,6 +234,7 @@ query Pedidos($after: String, $q: String) {
       sourceName
       app { name }
       displayFulfillmentStatus
+      transactions(first: 20) { gateway kind status }
       lineItems(first: 30) {
         nodes {
           sku
@@ -248,7 +256,27 @@ interface NodoPedido {
   sourceName: string | null
   app: { name: string } | null
   displayFulfillmentStatus: string
+  transactions: { gateway: string | null; kind: string; status: string }[]
   lineItems: { nodes: { sku: string | null; name: string; currentQuantity: number; discountedUnitPriceAfterAllDiscountsSet: { shopMoney: { amount: string } } }[] }
+}
+
+/**
+ * paymentGatewayNames incluye los intentos fallidos (p. ej. Addi con error y
+ * luego pagado con Mercado Pago), por eso el medio sale de las transacciones
+ * de cobro exitosas.
+ */
+function medioDePago(txs: NodoPedido['transactions']): { medio: string; fallidos: string[] } {
+  const cobro = (t: NodoPedido['transactions'][number]) => t.kind === 'SALE' || t.kind === 'CAPTURE' || t.kind === 'AUTHORIZATION'
+  const ok = new Set<string>()
+  const malos = new Set<string>()
+  for (const t of txs) {
+    if (!cobro(t)) continue
+    const g = (t.gateway ?? '').trim()
+    if (t.status === 'SUCCESS') ok.add(g)
+    else if (t.status === 'FAILURE' || t.status === 'ERROR') malos.add(g)
+  }
+  const medio = Array.from(ok).filter(Boolean).sort().join(' + ')
+  return { medio, fallidos: Array.from(malos).filter(g => g && !ok.has(g)) }
 }
 
 async function leerPedidos(dias: number): Promise<LineaPedido[]> {
@@ -262,6 +290,7 @@ async function leerPedidos(dias: number): Promise<LineaPedido[]> {
     for (const o of data.orders.nodes) {
       if (o.test || o.cancelledAt) continue
       const canal = o.app?.name || o.sourceName || 'Sin canal'
+      const { medio, fallidos } = medioDePago(o.transactions ?? [])
       for (const li of o.lineItems.nodes) {
         if (!li.currentQuantity) continue
         out.push({
@@ -274,6 +303,8 @@ async function leerPedidos(dias: number): Promise<LineaPedido[]> {
           valor: li.currentQuantity * (parseFloat(li.discountedUnitPriceAfterAllDiscountsSet.shopMoney.amount) || 0),
           despachado: o.displayFulfillmentStatus === 'FULFILLED',
           estadoDespacho: o.displayFulfillmentStatus,
+          medioPago: medio,
+          pagosFallidos: fallidos,
         })
       }
     }
