@@ -91,6 +91,16 @@ const sections: NavSection[] = [
         ),
       },
       {
+        href: '/bestseller',
+        section: 'bestseller',
+        label: 'Bestseller',
+        icon: (
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <path d="M3 9l1-5h16l1 5" /><path d="M4 9v11h16V9" /><path d="M9 20v-6h6v6" />
+          </svg>
+        ),
+      },
+      {
         href: '/zona',
         section: 'zona',
         label: 'Zonas',
