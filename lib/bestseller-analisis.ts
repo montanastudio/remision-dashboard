@@ -43,6 +43,24 @@ export interface TiendaAnalisis {
   ultimaVenta: string | null
   estado: EstadoTienda
   topRefs: { ref: string; und: number }[]
+  /** Pares vendidos por mes en esta tienda */
+  meses: { mes: string; und: number }[]
+  /** Referencia × talla: stock actual y ventas de la tienda */
+  refs: RefTienda[]
+}
+
+export interface RefTienda {
+  ref: string
+  marca: string
+  inv: number
+  und90: number
+  undTotal: number
+  /** talla → pares en stock */
+  stock: Record<string, number>
+  /** talla → pares vendidos en los últimos 90 días */
+  venta90: Record<string, number>
+  /** talla → pares vendidos desde el inicio */
+  ventaTotal: Record<string, number>
 }
 
 export type EstadoRef = 'reponer' | 'quieta' | 'normal'
@@ -78,6 +96,8 @@ export interface ConciliacionRef {
 export interface AnalisisBestseller {
   ts: number
   hoy: string
+  /** Últimos 90 días y los 90 anteriores, para rotular las columnas */
+  periodos: { desde90: string; hasta90: string; desdePrev: string; hastaPrev: string }
   resumen: {
     und90: number; undPrev90: number; valor90: number; valorPrev90: number
     inv: number; semanasInv: number | null
@@ -159,22 +179,41 @@ export function analizarBestseller(
   const meses = Array.from(mesMap.values()).sort((a, b) => a.mes.localeCompare(b.mes))
 
   // ── Tiendas ────────────────────────────────────────────────────────
-  type AccT = { nombre: string; undTotal: number; und90: number; undPrev90: number; inv: number; ultima: string | null; refs90: Map<string, number> }
+  type AccT = {
+    nombre: string; undTotal: number; und90: number; undPrev90: number; inv: number; ultima: string | null
+    refs90: Map<string, number>; meses: Map<string, number>; refs: Map<string, RefTienda>
+  }
   const tMap = new Map<number, AccT>()
   const tDe = (cod: number, nombre: string) => {
     let t = tMap.get(cod)
-    if (!t) { t = { nombre, undTotal: 0, und90: 0, undPrev90: 0, inv: 0, ultima: null, refs90: new Map() }; tMap.set(cod, t) }
+    if (!t) { t = { nombre, undTotal: 0, und90: 0, undPrev90: 0, inv: 0, ultima: null, refs90: new Map(), meses: new Map(), refs: new Map() }; tMap.set(cod, t) }
     return t
   }
+  const refT = (t: AccT, ref: string, marca: string) => {
+    let r = t.refs.get(ref)
+    if (!r) { r = { ref, marca, inv: 0, und90: 0, undTotal: 0, stock: {}, venta90: {}, ventaTotal: {} }; t.refs.set(ref, r) }
+    return r
+  }
+  const sumar = (o: Record<string, number>, k: string, v: number) => { o[k || '—'] = (o[k || '—'] ?? 0) + v }
   ventas.forEach(v => {
     const cod = codigoTienda(v.tienda); if (cod == null) return
     const t = tDe(cod, v.tienda)
     t.undTotal += v.und
     if (en90(v.fecha)) { t.und90 += v.und; t.refs90.set(v.ref, (t.refs90.get(v.ref) ?? 0) + v.und) }
+    t.meses.set(v.fecha.slice(0, 7), (t.meses.get(v.fecha.slice(0, 7)) ?? 0) + v.und)
+    const r = refT(t, v.ref, v.marca)
+    r.undTotal += v.und; sumar(r.ventaTotal, v.talla, v.und)
+    if (en90(v.fecha)) { r.und90 += v.und; sumar(r.venta90, v.talla, v.und) }
     else if (enPrev90(v.fecha)) t.undPrev90 += v.und
     if (!t.ultima || v.fecha > t.ultima) t.ultima = v.fecha
   })
-  inventario.forEach(i => { const cod = codigoTienda(i.tienda); if (cod != null) tDe(cod, i.tienda).inv += i.und })
+  inventario.forEach(i => {
+    const cod = codigoTienda(i.tienda); if (cod == null) return
+    const t = tDe(cod, i.tienda)
+    t.inv += i.und
+    const r = refT(t, i.ref, i.marca)
+    r.inv += i.und; sumar(r.stock, i.talla, i.und)
+  })
 
   const tiendas: TiendaAnalisis[] = Array.from(tMap.entries()).map(([codigo, t]) => {
     const dir = directorio.get(codigo)
@@ -194,6 +233,8 @@ export function analizarBestseller(
       undTotal: t.undTotal, und90: t.und90, undPrev90: t.undPrev90, crec,
       inv: t.inv, semanasInv, ultimaVenta: t.ultima, estado,
       topRefs: Array.from(t.refs90.entries()).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([ref, und]) => ({ ref, und })),
+      meses: Array.from(t.meses.entries()).sort((a, b) => a[0].localeCompare(b[0])).map(([mes, und]) => ({ mes, und })),
+      refs: Array.from(t.refs.values()).sort((a, b) => b.inv - a.inv || b.und90 - a.und90 || b.undTotal - a.undTotal),
     }
   }).sort((a, b) => b.und90 - a.und90 || b.undTotal - a.undTotal)
 
@@ -321,6 +362,7 @@ export function analizarBestseller(
   return {
     ts: bs.ts,
     hoy,
+    periodos: { desde90: d90, hasta90: hoy, desdePrev: d180, hastaPrev: sumarDias(d90, -1) },
     resumen: {
       und90, undPrev90: vPrev.reduce((s, v) => s + v.und, 0),
       valor90, valorPrev90: vPrev.reduce((s, v) => s + v.valor, 0),

@@ -277,7 +277,7 @@ export default function BestsellerCliente({ datos, sinKardex }: { datos: Analisi
       {/* ───────────── TIENDAS ───────────── */}
       {tab === 'tiendas' && (
         <>
-          <Card title="Tiendas" subtitle="últimos 90 días contra los 90 anteriores · clic para ver lo que más vende" className="mb-4"
+          <Card title="Tiendas" subtitle="pares vendidos en los últimos 90 días contra los 90 días anteriores · clic en una tienda para ver su stock y ventas por referencia y talla" className="mb-4"
             action={<button onClick={exportarTiendas} className="px-2.5 py-1 rounded-[6px] text-[11px] font-medium border border-[var(--border)] bg-[var(--bar-bg)] text-[var(--text)]">⬇ Excel</button>}>
             <div className="mb-3">
               <Chips valor={filtroT} onChange={setFiltroT} opciones={[
@@ -293,11 +293,15 @@ export default function BestsellerCliente({ datos, sinKardex }: { datos: Analisi
                 <thead><tr>
                   <th className={`${th} text-left`}>Tienda</th>
                   <th className={`${th} text-left`}>Distrito</th>
-                  <th className={`${th} text-right`}>90 días</th>
-                  <th className={`${th} text-right`}>Anteriores</th>
+                  <th className={`${th} text-right`} title="Pares vendidos en los últimos 90 días">
+                    Últimos 90 días<div className="normal-case font-normal tracking-normal">{fechaCorta(datos.periodos.desde90)} – {fechaCorta(datos.periodos.hasta90)}</div>
+                  </th>
+                  <th className={`${th} text-right`} title="Pares vendidos en los 90 días anteriores">
+                    90 días antes<div className="normal-case font-normal tracking-normal">{fechaCorta(datos.periodos.desdePrev)} – {fechaCorta(datos.periodos.hastaPrev)}</div>
+                  </th>
                   <th className={`${th} text-right`}>Variación</th>
-                  <th className={`${th} text-right`}>Inventario</th>
-                  <th className={`${th} text-right`} title="Semanas que dura el inventario al ritmo de venta de los últimos 90 días">Semanas</th>
+                  <th className={`${th} text-right`}>Stock hoy</th>
+                  <th className={`${th} text-right`} title="Semanas que dura el stock al ritmo de venta de los últimos 90 días">Semanas</th>
                   <th className={`${th} text-right`}>Última venta</th>
                   <th className={`${th} text-left`}>Estado</th>
                 </tr></thead>
@@ -305,7 +309,7 @@ export default function BestsellerCliente({ datos, sinKardex }: { datos: Analisi
                   {tiendasF.map(t => {
                     const open = abierta === t.codigo
                     return (
-                      <FilaTienda key={t.codigo} t={t} open={open} onClick={() => setAbierta(open ? null : t.codigo)} />
+                      <FilaTienda key={t.codigo} t={t} open={open} hoy={datos.hoy} onClick={() => setAbierta(open ? null : t.codigo)} />
                     )
                   })}
                 </tbody>
@@ -524,7 +528,128 @@ export default function BestsellerCliente({ datos, sinKardex }: { datos: Analisi
   )
 }
 
-function FilaTienda({ t, open, onClick }: { t: AnalisisBestseller['tiendas'][number]; open: boolean; onClick: () => void }) {
+function ordenTalla(a: string, b: string) {
+  return (parseFloat(a) || 999) - (parseFloat(b) || 999) || a.localeCompare(b)
+}
+
+type VistaTienda = 'stock' | 'venta90' | 'ventaTotal'
+
+function DetalleTienda({ t, hoy }: { t: AnalisisBestseller['tiendas'][number]; hoy: string }) {
+  const [vista, setVista] = useState<VistaTienda>('stock')
+  const [marca, setMarca] = useState('todas')
+  const marcas = Array.from(new Set(t.refs.map(r => r.marca))).sort()
+  const filas = t.refs
+    .filter(r => marca === 'todas' || r.marca === marca)
+    .filter(r => vista === 'stock' ? r.inv > 0 : vista === 'venta90' ? r.und90 > 0 : r.undTotal > 0)
+    .sort((a, b) => vista === 'stock' ? b.inv - a.inv : vista === 'venta90' ? b.und90 - a.und90 : b.undTotal - a.undTotal)
+  const tallas = Array.from(new Set(filas.flatMap(r => Object.keys(r[vista])))).sort(ordenTalla)
+  const totalFila = (r: typeof filas[number]) => vista === 'stock' ? r.inv : vista === 'venta90' ? r.und90 : r.undTotal
+  const totalTalla = (ta: string) => filas.reduce((s, r) => s + (r[vista][ta] ?? 0), 0)
+  const meses = t.meses.slice(-12)
+  const maxMes = Math.max(1, ...meses.map(m => m.und))
+
+  const exportar = () => {
+    const out: Record<string, string | number>[] = []
+    t.refs.forEach(r => {
+      const ts = Array.from(new Set([...Object.keys(r.stock), ...Object.keys(r.venta90), ...Object.keys(r.ventaTotal)])).sort(ordenTalla)
+      ts.forEach(ta => out.push({
+        'Tienda': t.nombre, 'Referencia': r.ref, 'Marca': r.marca, 'Talla': ta,
+        'Stock hoy': r.stock[ta] ?? 0, 'Vendido 90 días': r.venta90[ta] ?? 0, 'Vendido total': r.ventaTotal[ta] ?? 0,
+      }))
+    })
+    exportToExcel(out, `bestseller-${t.nombre.replace(/\s+/g, '-').toLowerCase()}-${hoy}`, 'Tienda')
+  }
+
+  return (
+    <div className="py-1">
+      {/* Ventas por mes de la tienda */}
+      <div className="mb-3">
+        <div className="text-[11px] font-semibold text-[var(--text)] mb-1.5">Pares vendidos por mes</div>
+        {meses.length === 0 ? (
+          <div className="text-[11.5px] text-[var(--text-muted)]">Sin ventas registradas.</div>
+        ) : (
+          <div className="flex items-end gap-[3px] h-[64px]">
+            {meses.map(m => (
+              <div key={m.mes} className="flex flex-col items-center justify-end h-full min-w-[34px] flex-1 max-w-[56px]" title={`${nombreMes(m.mes, false)}: ${m.und} pares`}>
+                <span className="text-[9.5px] text-[var(--text-sub)] num">{m.und}</span>
+                <div className="w-full rounded-t-[3px]" style={{ height: `${Math.max(2, m.und / maxMes * 40)}px`, background: AZUL }} />
+                <span className="text-[9px] text-[var(--text-muted)] mt-0.5 capitalize whitespace-nowrap">{nombreMes(m.mes)}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Matriz referencia × talla */}
+      <div className="flex flex-wrap items-center gap-2 mb-2">
+        <Chips valor={vista} onChange={setVista} opciones={[
+          { v: 'stock', l: 'Stock hoy', n: t.inv },
+          { v: 'venta90', l: 'Vendido 90 días', n: t.und90 },
+          { v: 'ventaTotal', l: 'Vendido total', n: t.undTotal },
+        ]} />
+        {marcas.length > 1 && (
+          <Chips valor={marca} onChange={setMarca} opciones={[{ v: 'todas', l: 'Todas las marcas' }, ...marcas.map(m => ({ v: m, l: m }))]} />
+        )}
+        <button onClick={exportar} className="ml-auto px-2.5 py-1 rounded-[6px] text-[11px] font-medium border border-[var(--border)] bg-[var(--card)] text-[var(--text)]">
+          ⬇ Excel de la tienda
+        </button>
+      </div>
+      {filas.length === 0 ? (
+        <div className="text-[11.5px] text-[var(--text-muted)]">
+          {vista === 'stock' ? 'La tienda no tiene stock de nuestras marcas.' : 'Sin ventas en este período.'}
+        </div>
+      ) : (
+        <div className="overflow-auto max-h-[380px] rounded-[8px] border border-[var(--border)] bg-[var(--card)]">
+          <table className="w-full text-[11.5px]">
+            <thead className="sticky top-0 bg-[var(--card)]">
+              <tr>
+                <th className={`${th} text-left`}>Referencia</th>
+                {tallas.map(ta => <th key={ta} className={`${th} text-center`}>{ta}</th>)}
+                <th className={`${th} text-right`}>Total</th>
+                {vista === 'stock' && <th className={`${th} text-right`} title="Pares vendidos de esta referencia en la tienda en los últimos 90 días">Vend. 90 d</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {filas.map(r => (
+                <tr key={r.ref}>
+                  <td className={`${td} font-semibold text-[var(--text)]`}>{r.ref} <span className="font-normal text-[var(--text-muted)]">{r.marca}</span></td>
+                  {tallas.map(ta => {
+                    const v = r[vista][ta] ?? 0
+                    const vendioSinStock = vista === 'stock' && v === 0 && (r.venta90[ta] ?? 0) > 0
+                    return (
+                      <td key={ta} className={`${td} text-center num`}
+                        title={vendioSinStock ? `Talla ${ta}: sin stock y vendió ${r.venta90[ta]} en 90 días` : undefined}
+                        style={{ color: vendioSinStock ? '#ea580c' : v === 0 ? 'var(--text-muted)' : 'var(--text)', fontWeight: vendioSinStock ? 700 : undefined }}>
+                        {v === 0 ? (vendioSinStock ? '0!' : '·') : v}
+                      </td>
+                    )
+                  })}
+                  <td className={`${td} text-right num font-semibold text-[var(--text)]`}>{fmtN(totalFila(r))}</td>
+                  {vista === 'stock' && <td className={`${td} text-right num text-[var(--text-sub)]`}>{r.und90 || '—'}</td>}
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr>
+                <td className="px-[10px] py-[7px] font-semibold text-[var(--text)]">Total</td>
+                {tallas.map(ta => <td key={ta} className="px-[10px] py-[7px] text-center num font-semibold">{fmtN(totalTalla(ta))}</td>)}
+                <td className="px-[10px] py-[7px] text-right num font-bold text-[var(--text)]">{fmtN(filas.reduce((s, r) => s + totalFila(r), 0))}</td>
+                {vista === 'stock' && <td className="px-[10px] py-[7px] text-right num font-semibold">{fmtN(filas.reduce((s, r) => s + r.und90, 0))}</td>}
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      )}
+      {vista === 'stock' && (
+        <div className="mt-1.5 text-[10.5px] text-[var(--text-muted)]">
+          <b className="text-[#ea580c]">0!</b> = talla sin stock que sí se vendió en los últimos 90 días (reponer).
+        </div>
+      )}
+    </div>
+  )
+}
+
+function FilaTienda({ t, open, hoy, onClick }: { t: AnalisisBestseller['tiendas'][number]; open: boolean; hoy: string; onClick: () => void }) {
   return (
     <>
       <tr onClick={onClick} className="cursor-pointer hover:bg-[var(--nav-hover)]">
@@ -546,11 +671,8 @@ function FilaTienda({ t, open, onClick }: { t: AnalisisBestseller['tiendas'][num
       </tr>
       {open && (
         <tr>
-          <td colSpan={9} className="px-[10px] py-2 border-b border-[var(--border)] bg-[var(--bg)] text-[11.5px] text-[var(--text-sub)]">
-            {t.topRefs.length === 0
-              ? 'Sin ventas en los últimos 90 días.'
-              : <>Lo que más vende (90 días): {t.topRefs.map(x => <span key={x.ref} className="mr-3"><b className="text-[var(--text)]">{x.ref}</b> {x.und}</span>)}</>}
-            <span className="ml-2 text-[var(--text-muted)]">· Total vendido desde dic 2025: {fmtN(t.undTotal)} pares</span>
+          <td colSpan={9} className="px-[10px] py-2 border-b border-[var(--border)] bg-[var(--bg)]">
+            <DetalleTienda t={t} hoy={hoy} />
           </td>
         </tr>
       )}
